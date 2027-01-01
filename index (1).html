@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ジャービス</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0a1f33;color:#e8f4ff;font-family:system-ui,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
+#ring{width:170px;height:170px;border-radius:50%;border:6px double #4cc9f0;display:grid;place-items:center;text-align:center;font-size:18px;padding:16px;flex:none}
+#ring.awake{background:#4cc9f0;color:#0a1f33}
+button,input{font:inherit;border-radius:8px;padding:12px;width:100%;max-width:420px;border:1px solid #4cc9f0}
+input{background:transparent;color:inherit}
+button{background:#4cc9f0;color:#0a1f33;font-weight:700}
+#log{width:100%;max-width:420px;line-height:1.6}
+.me{color:#9bb8d1}
+</style>
+</head>
+<body>
+<div id="ring">停止中</div>
+<input id="key" type="password" placeholder="GroqのAPIキー" aria-label="GroqのAPIキー">
+<button id="btn">起動する</button>
+<div id="log">起動後「ジャービス、今日の夕飯を考えて」のように話しかけてください。</div>
+<script>
+const $=id=>document.getElementById(id);
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let on=false,busy=false,awakeUntil=0,rec,lock;
+const history=[];
+try{$('key').value=localStorage.getItem('groqKey')||''}catch(e){}
+
+function state(t,a){$('ring').textContent=t;$('ring').classList.toggle('awake',!!a)}
+function add(t,c){const p=document.createElement('p');p.textContent=t;p.className=c||'';$('log').prepend(p)}
+
+function listen(){
+  if(!on||busy)return;
+  rec=new SR();rec.lang='ja-JP';
+  rec.onresult=e=>heard(e.results[0][0].transcript);
+  rec.onerror=e=>{if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error)){stop();add('マイクを使えません。Chromeのサイト設定でマイクを許可してください。')}};
+  rec.onend=()=>{if(on&&!busy)setTimeout(listen,300)};
+  state(Date.now()<awakeUntil?'どうぞ':'「ジャービス」と呼んで',Date.now()<awakeUntil);
+  try{rec.start()}catch(e){}
+}
+
+function heard(text){
+  const m=text.match(/(ジャービス|ジャーヴィス|じゃーびす|jarvis)[、,。\s]*/i);
+  if(!m&&Date.now()>awakeUntil)return;
+  const q=(m?text.replace(m[0],''):text).trim();
+  if(!q){awakeUntil=Date.now()+10000;speak('はい、ご用件は？');return}
+  ask(q);
+}
+
+async function ask(q){
+  busy=true;rec.abort();state('考え中',true);add(q,'me');
+  history.push({role:'user',content:q});
+  try{
+    const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('key').value.trim()},
+      body:JSON.stringify({model:'openai/gpt-oss-20b',messages:[{role:'system',content:'あなたは執事AIのジャービス。日本語で、読み上げやすい2文以内で丁寧に答える。記号や箇条書きは使わない。現在日時は'+new Date().toLocaleString('ja-JP')+'。天気やニュースは調べられないので、その場合は正直に伝える。'},...history.slice(-10)]})});
+    if(!r.ok)throw new Error(r.status);
+    const a=(await r.json()).choices[0].message.content;
+    history.push({role:'assistant',content:a});
+    speak(a);
+  }catch(e){
+    history.pop();
+    speak(e.message==='401'?'APIキーが正しくないようです。':e.message==='429'?'無料枠の上限です。少し待ってください。':'接続に失敗しました。');
+  }
+}
+
+function speak(t){
+  busy=true;if(rec)rec.abort();add(t);state('応答中',true);
+  const u=new SpeechSynthesisUtterance(t);u.lang='ja-JP';u.pitch=0.6;u.rate=1.05;
+  u.onend=u.onerror=()=>{busy=false;awakeUntil=Date.now()+10000;listen()};
+  speechSynthesis.speak(u);
+}
+
+function stop(){on=false;busy=false;if(rec)rec.abort();speechSynthesis.cancel();if(lock)lock.release();$('btn').textContent='起動する';state('停止中')}
+
+$('btn').onclick=async()=>{
+  if(on)return stop();
+  if(!SR)return add('このブラウザは音声認識に対応していません。Chromeで開いてください。');
+  if(!$('key').value.trim())return add('先にAPIキーを入力してください。');
+  try{localStorage.setItem('groqKey',$('key').value.trim())}catch(e){}
+  on=true;$('btn').textContent='停止する';
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+  speak('起動しました。');
+};
+</script>
+</body>
+</html>
