@@ -22,11 +22,24 @@ button{background:#7fdcff;color:#030a16;font-weight:700}
 <div id="ring" role="status">停止中</div>
 <input id="key" type="password" placeholder="GroqのAPIキー" aria-label="GroqのAPIキー">
 <button id="btn">起動する</button>
-<a id="rekey" href="#" hidden style="color:#7fdcff;font-size:14px">APIキーを変更</a>
 <button id="cambtn">カメラを使う</button>
 <div style="position:relative;width:100%;max-width:420px"><video id="video" autoplay playsinline muted hidden style="width:100%;display:block;border-radius:8px"></video><canvas id="boxes" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas></div>
 <button id="linebtn">2D線画を表示</button>
 <canvas id="line" hidden style="width:100%;max-width:420px;background:#000;border-radius:8px;flex:none"></canvas>
+<details style="width:100%;max-width:420px"><summary>設定</summary>
+<p><label>性格<select id="chara" style="font:inherit;width:100%;padding:8px">
+<option value="冷静で礼儀正しい執事。丁寧語で話す。">執事</option>
+<option value="気さくな親友。くだけたタメ口で明るく話す。">親友</option>
+<option value="少しツンツンしているが実は親切。タメ口で話す。">ツンデレ</option>
+<option value="穏やかで励まし上手な先生。やさしい丁寧語で話す。">先生</option>
+<option value="感情を抑えた簡潔なAI。要点だけを丁寧に話す。">クールなAI</option>
+</select></label></p>
+<p><label>追加の指示（例：関西弁で話す）<input id="extra" maxlength="200"></label></p>
+<p><label>声の種類<select id="voice" style="font:inherit;width:100%;padding:8px"><option value="">自動</option></select></label></p>
+<p><label>高さ<input id="pitch" type="range" min="0.1" max="2" step="0.1" value="0.6"></label></p>
+<p><label>速さ<input id="rate" type="range" min="0.5" max="1.6" step="0.05" value="0.95"></label></p>
+<button id="try">声を試す</button>
+<p><a id="rekey" href="#" hidden style="color:#7fdcff;font-size:14px">APIキーを変更</a></p></details>
 <div id="seen"></div>
 <div id="log">起動後「ジャービス、今日の夕飯を考えて」のように話しかけてください。</div>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
@@ -39,7 +52,7 @@ const history=[];
 try{$('key').value=localStorage.getItem('groqKey')||''}catch(e){}
 function keyBox(show){$('key').hidden=!show;$('rekey').hidden=show}
 keyBox(!$('key').value);
-$('rekey').onclick=e=>{e.preventDefault();$('key').value='';keyBox(true);$('key').focus()};
+$('rekey').onclick=e=>{e.preventDefault();$('key').value='';keyBox(true);$('key').focus();$('key').scrollIntoView()};
 
 function state(t,a){$('ring').textContent=t;mode=t==='考え中'?'think':t==='応答中'?'speak':t==='停止中'?'off':a?'awake':'idle'}
 function add(t,c){const p=document.createElement('p');p.textContent=t;p.className=c||'';$('log').prepend(p)}
@@ -74,7 +87,7 @@ async function ask(q){
     if(look)msgs[msgs.length-1]={role:'user',content:[{type:'text',text:q},{type:'image_url',image_url:{url:snap()}}]};
     const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('key').value.trim()},
-      body:JSON.stringify({model:look?'qwen/qwen3.8-27b':'openai/gpt-oss-20b',...(look?{reasoning_format:'hidden'}:{}),messages:[{role:'system',content:'あなたは執事AIのジャービス。日本語で、読み上げやすい2文以内で丁寧に答える。記号や箇条書きは使わない。翻訳を頼まれたら訳文だけを答える。'+(cam&&seen.length?'カメラに今映っているのは'+seen.join('、')+'。':'')+'画像の本の名前を聞かれたら、表紙や背表紙に書かれた文字を読み取り、読めないときは推測せず近づけて映すよう頼む。現在日時は'+new Date().toLocaleString('ja-JP')+'。天気やニュースは調べられないので、その場合は正直に伝える。'+(look&&/詳し/.test(q)?'今回は文の数の制限を外し、画像に写っている物をできるだけ多く日本語の名前で読点区切りで挙げる。':'')},...msgs]})});
+      body:JSON.stringify({model:look?'qwen/qwen3.8-27b':'openai/gpt-oss-20b',...(look?{reasoning_format:'hidden'}:{}),messages:[{role:'system',content:'あなたはAIアシスタントのジャービス。性格と話し方：'+$('chara').value+($('extra').value.trim()?'追加の指示：'+$('extra').value.trim()+'。':'')+'日本語で、読み上げやすい2文以内で丁寧に答える。記号や箇条書きは使わない。翻訳を頼まれたら訳文だけを答える。'+(cam&&seen.length?'カメラに今映っているのは'+seen.join('、')+'。':'')+'画像の本の名前を聞かれたら、表紙や背表紙に書かれた文字を読み取り、読めないときは推測せず近づけて映すよう頼む。現在日時は'+new Date().toLocaleString('ja-JP')+'。天気やニュースは調べられないので、その場合は正直に伝える。'+(look&&/詳し/.test(q)?'今回は文の数の制限を外し、画像に写っている物をできるだけ多く日本語の名前で読点区切りで挙げる。':'')},...msgs]})});
     if(!r.ok)throw new Error(r.status);
     const a=(await r.json()).choices[0].message.content;
     history.push({role:'assistant',content:a});
@@ -102,9 +115,10 @@ function humOn(){
 }
 function speak(t){
   busy=true;if(rec)rec.abort();add(t);state('応答中',true);
-  const u=new SpeechSynthesisUtterance(t);u.lang=/[ぁ-んァ-ヶ一-龠]/.test(t)&&/[ぁ-んァ-ヶ]/.test(t)?'ja-JP':/[가-힣]/.test(t)?'ko-KR':/[一-龠]/.test(t)?'zh-CN':'en-US';u.pitch=0.6;u.rate=.95;
+  const u=new SpeechSynthesisUtterance(t);u.lang=/[ぁ-んァ-ヶ一-龠]/.test(t)&&/[ぁ-んァ-ヶ]/.test(t)?'ja-JP':/[가-힣]/.test(t)?'ko-KR':/[一-龠]/.test(t)?'zh-CN':'en-US';u.pitch=+$('pitch').value;u.rate=+$('rate').value;
   const male=speechSynthesis.getVoices().find(v=>v.lang.replace('_','-')===u.lang&&/(\bmale|男|otoya|ichiro|keita|daichi|-jac-|-jad-)/i.test(v.name+v.voiceURI));
-  if(male)u.voice=male;
+  const chosen=speechSynthesis.getVoices().find(v=>v.voiceURI===$('voice').value&&v.lang.slice(0,2)===u.lang.slice(0,2));
+  if(chosen||male)u.voice=chosen||male;
   if(ac){beep(660,990,0,.09,.08);beep(990,1320,.09,.09,.06)}
   u.onstart=humOn;
   u.onend=u.onerror=()=>{humOff();busy=false;awakeUntil=Date.now()+10000;listen()};
@@ -112,7 +126,7 @@ function speak(t){
   speechSynthesis.speak(u);
 }
 
-function stop(){humOff();timers.forEach(clearTimeout);timers.clear();camOff();on=false;busy=false;if(rec)rec.abort();speechSynthesis.cancel();if(lock)lock.release();$('btn').textContent='起動する';state('停止中')}
+function stop(){humOff();timers.forEach(clearTimeout);timers.clear();camOff();on=false;busy=false;if(rec)rec.abort();if(window.speechSynthesis)speechSynthesis.cancel();if(lock)lock.release();$('btn').textContent='起動する';state('停止中')}
 
 let mode='off',hearing=false,kick=0,level=0,spin=0,phase=0,last=0;
 const cv=$('orb'),g=cv.getContext('2d'),dpr=Math.min(devicePixelRatio||1,4);
@@ -293,6 +307,27 @@ async function weather(q){
     speak(name+'の'+(i?'明日':'今日')+'は'+sky+'。最高'+Math.round(d.temperature_2m_max[i])+'度、最低'+Math.round(d.temperature_2m_min[i])+'度、降水確率は'+d.precipitation_probability_max[i]+'パーセントです。');
   }catch(e){speak('天気を取得できません。市の名前を言うか、位置情報を許可してください。')}
 }
+function voices(){
+  let saved={};try{saved=JSON.parse(localStorage.getItem('voiceSet'))||{}}catch(e){}
+  const list=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('ja'));
+  $('voice').replaceChildren(new Option('自動',''),...list.map((v,i)=>new Option((i+1)+'. '+v.name,v.voiceURI)));
+  if(list.some(v=>v.voiceURI===saved.voice))$('voice').value=saved.voice;
+  if(saved.pitch)$('pitch').value=saved.pitch;
+  if(saved.rate)$('rate').value=saved.rate;
+}
+if(window.speechSynthesis){voices();speechSynthesis.onvoiceschanged=voices}
+['voice','pitch','rate'].forEach(id=>$(id).onchange=()=>{try{localStorage.setItem('voiceSet',JSON.stringify({voice:$('voice').value,pitch:$('pitch').value,rate:$('rate').value}))}catch(e){}});
+$('try').onclick=()=>{
+  if(!window.speechSynthesis)return add('この画面は読み上げに対応していません。Chromeで開いてください。');
+  if(on){if(!busy)speak('かしこまりました。この声でいかがでしょうか。');return}
+  const u=new SpeechSynthesisUtterance('かしこまりました。この声でいかがでしょうか。');u.lang='ja-JP';u.pitch=+$('pitch').value;u.rate=+$('rate').value;
+  const v=speechSynthesis.getVoices().find(v=>v.voiceURI===$('voice').value);if(v)u.voice=v;
+  speechSynthesis.cancel();speechSynthesis.speak(u);
+};
+for(const id of ['chara','extra']){
+  try{const v=localStorage.getItem(id);if(v!==null)$(id).value=v}catch(e){}
+  $(id).onchange=()=>{try{localStorage.setItem(id,$(id).value)}catch(e){}history.length=0};
+}
 function snap(){
   const v=$('video'),c=document.createElement('canvas'),k=Math.min(1,1280/Math.max(v.videoWidth,v.videoHeight));
   c.width=v.videoWidth*k;c.height=v.videoHeight*k;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
@@ -301,7 +336,7 @@ function snap(){
 
 $('btn').onclick=async()=>{
   if(on)return stop();
-  if(!SR)return add('このブラウザは音声認識に対応していません。Chromeで開いてください。');
+  if(!SR||!window.speechSynthesis)return add('この画面は音声の機能に対応していません。Chromeで開いてください。');
   if(!$('key').value.trim())return add('先にAPIキーを入力してください。');
   try{localStorage.setItem('groqKey',$('key').value.trim())}catch(e){}
   keyBox(false);
