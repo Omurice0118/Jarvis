@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ジャービス</title>
 <style>
+summary::-webkit-details-marker{display:none}
 :root{color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background:#030a16;color:#e8f4ff;font-family:system-ui,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
@@ -15,6 +16,12 @@ input{background:transparent;color:inherit}
 button{background:#7fdcff;color:#030a16;font-weight:700}
 #log{width:100%;max-width:420px;line-height:1.6}
 .me{color:#9bb8d1}
+body{font-family:ui-monospace,monospace;background-image:linear-gradient(rgba(127,220,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(127,220,255,.08) 1px,transparent 1px);background-size:28px 28px}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(transparent 0 3px,rgba(127,220,255,.05) 3px 4px)}
+button{background:rgba(127,220,255,.08);color:#7fdcff;letter-spacing:.15em;border-radius:0;flex:none;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);box-shadow:inset 0 0 14px rgba(127,220,255,.6)}
+#ring{letter-spacing:.2em;text-shadow:0 0 8px #00d5ff}
+#orb{filter:drop-shadow(0 0 6px #00bfff)}
+#log{border-left:2px solid #7fdcff;padding-left:10px}
 </style>
 </head>
 <body>
@@ -26,7 +33,9 @@ button{background:#7fdcff;color:#030a16;font-weight:700}
 <div style="position:relative;width:100%;max-width:420px"><video id="video" autoplay playsinline muted hidden style="width:100%;display:block;border-radius:8px"></video><canvas id="boxes" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas></div>
 <button id="linebtn">2D線画を表示</button>
 <canvas id="line" hidden style="width:100%;max-width:420px;background:#000;border-radius:8px;flex:none"></canvas>
-<details style="width:100%;max-width:420px"><summary>設定</summary>
+<div id="seen"></div>
+<div id="log">起動後「ジャービス、今日の夕飯を考えて」のように話しかけてください。</div>
+<details style="width:100%;max-width:420px;flex:none"><summary aria-label="設定" style="list-style:none;width:max-content;margin-left:auto;padding:8px;font-size:22px;cursor:pointer"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#fff" aria-hidden="true" style="display:block"><circle cx="12" cy="12" r="7" stroke-width="3"/><circle cx="12" cy="12" r="10" stroke-width="3" stroke-dasharray="3.9 3.954"/></svg></summary>
 <p><label>性格<select id="chara" style="font:inherit;width:100%;padding:8px">
 <option value="冷静で礼儀正しい執事。丁寧語で話す。">執事</option>
 <option value="気さくな親友。くだけたタメ口で明るく話す。">親友</option>
@@ -40,8 +49,6 @@ button{background:#7fdcff;color:#030a16;font-weight:700}
 <p><label>速さ<input id="rate" type="range" min="0.5" max="1.6" step="0.05" value="0.95"></label></p>
 <button id="try">声を試す</button>
 <p><a id="rekey" href="#" hidden style="color:#7fdcff;font-size:14px">APIキーを変更</a></p></details>
-<div id="seen"></div>
-<div id="log">起動後「ジャービス、今日の夕飯を考えて」のように話しかけてください。</div>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
 <script>
@@ -54,12 +61,14 @@ function keyBox(show){$('key').hidden=!show;$('rekey').hidden=show}
 keyBox(!$('key').value);
 $('rekey').onclick=e=>{e.preventDefault();$('key').value='';keyBox(true);$('key').focus();$('key').scrollIntoView()};
 
-function state(t,a){$('ring').textContent=t;mode=t==='考え中'?'think':t==='応答中'?'speak':t==='停止中'?'off':a?'awake':'idle'}
+function state(t,a){stateAt=Date.now();$('ring').textContent=t;mode=t==='考え中'?'think':t==='応答中'?'speak':t==='停止中'?'off':a?'awake':'idle'}
 function add(t,c){const p=document.createElement('p');p.textContent=t;p.className=c||'';$('log').prepend(p)}
 
+let beat=0,stateAt=0;
 function listen(){
   if(!on||busy)return;
-  rec=new SR();rec.lang='ja-JP';
+  if(rec){rec.onend=rec.onerror=rec.onresult=null;rec.abort()}
+  rec=new SR();rec.lang='ja-JP';beat=Date.now();
   rec.onsoundstart=rec.onspeechstart=()=>hearing=true;
   rec.onsoundend=rec.onspeechend=()=>hearing=false;
   rec.onresult=e=>heard(e.results[0][0].transcript);
@@ -85,7 +94,7 @@ async function ask(q){
   try{
     const msgs=history.slice(-10);
     if(look)msgs[msgs.length-1]={role:'user',content:[{type:'text',text:q},{type:'image_url',image_url:{url:snap()}}]};
-    const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',
+    const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(25000),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('key').value.trim()},
       body:JSON.stringify({model:look?'qwen/qwen3.8-27b':'openai/gpt-oss-20b',...(look?{reasoning_format:'hidden'}:{}),messages:[{role:'system',content:'あなたはAIアシスタントのジャービス。性格と話し方：'+$('chara').value+($('extra').value.trim()?'追加の指示：'+$('extra').value.trim()+'。':'')+'日本語で、読み上げやすい2文以内で丁寧に答える。記号や箇条書きは使わない。翻訳を頼まれたら訳文だけを答える。'+(cam&&seen.length?'カメラに今映っているのは'+seen.join('、')+'。':'')+'画像の本の名前を聞かれたら、表紙や背表紙に書かれた文字を読み取り、読めないときは推測せず近づけて映すよう頼む。現在日時は'+new Date().toLocaleString('ja-JP')+'。天気やニュースは調べられないので、その場合は正直に伝える。'+(look&&/詳し/.test(q)?'今回は文の数の制限を外し、画像に写っている物をできるだけ多く日本語の名前で読点区切りで挙げる。':'')},...msgs]})});
     if(!r.ok)throw new Error(r.status);
@@ -102,7 +111,7 @@ async function ask(q){
 let ac,hum;
 function beep(f,to,at,len,vol){
   const o=ac.createOscillator(),v=ac.createGain(),s=ac.currentTime+at;
-  o.frequency.setValueAtTime(f,s);o.frequency.exponentialRampToValueAtTime(to,s+len);
+  o.type='square';o.frequency.setValueAtTime(f,s);o.frequency.exponentialRampToValueAtTime(to,s+len);
   v.gain.setValueAtTime(vol,s);v.gain.exponentialRampToValueAtTime(.001,s+len);
   o.connect(v).connect(ac.destination);o.start(s);o.stop(s+len);
 }
@@ -110,7 +119,7 @@ function humOff(){if(hum){hum.forEach(o=>o.stop());hum=null}}
 function humOn(){
   humOff();if(!ac)return;
   const o=ac.createOscillator(),l=ac.createOscillator(),v=ac.createGain(),d=ac.createGain();
-  o.frequency.value=110;l.frequency.value=28;v.gain.value=.018;d.gain.value=.012;
+  o.type='sawtooth';o.frequency.value=110;l.frequency.value=28;v.gain.value=.018;d.gain.value=.012;
   l.connect(d).connect(v.gain);o.connect(v).connect(ac.destination);o.start();l.start();hum=[o,l];
 }
 function speak(t){
@@ -119,7 +128,7 @@ function speak(t){
   const male=speechSynthesis.getVoices().find(v=>v.lang.replace('_','-')===u.lang&&/(\bmale|男|otoya|ichiro|keita|daichi|-jac-|-jad-)/i.test(v.name+v.voiceURI));
   const chosen=speechSynthesis.getVoices().find(v=>v.voiceURI===$('voice').value&&v.lang.slice(0,2)===u.lang.slice(0,2));
   if(chosen||male)u.voice=chosen||male;
-  if(ac){beep(660,990,0,.09,.08);beep(990,1320,.09,.09,.06)}
+  if(ac){beep(1800,600,0,.07,.07);beep(700,2200,.07,.06,.05);beep(2400,2400,.14,.04,.04)}
   u.onstart=humOn;
   u.onend=u.onerror=()=>{humOff();busy=false;awakeUntil=Date.now()+10000;listen()};
   u.onboundary=()=>kick=1;
@@ -145,13 +154,15 @@ function draw(now){
   g.globalAlpha=mode==='off'?.35:1;g.fillStyle=glow;
   g.beginPath();g.arc(140,140,cr,0,7);g.fill();
   g.strokeStyle=g.fillStyle='#7fdcff';
-  const amp=(mode==='think'?5:1.5)+level*16;
-  g.globalAlpha=mode==='off'?.3:.9;g.lineWidth=1.5;g.beginPath();
-  for(let i=0;i<=120;i++){
-    const q=i/120*Math.PI*2,R=67+amp*.6*(Math.sin(q*9+phase*2)*.6+Math.sin(q*17-phase*3)*.4);
-    g[i?'lineTo':'moveTo'](140+R*Math.cos(q),140+R*Math.sin(q));
+  const amp=(mode==='think'?4:0)+(level>.03?level*18:0);
+  g.globalAlpha=mode==='off'?.3:.95;g.lineWidth=2;g.beginPath();
+  g.arc(140,140,60,0,7);g.stroke();g.beginPath();
+  for(let i=0;i<=360;i++){
+    const q=i/360*Math.PI*2,h=amp*Math.abs(Math.sin(q*12+phase*2)*.6+Math.sin(q*23-phase*3)*.4);
+    g[i?'lineTo':'moveTo'](140+(60+h)*Math.cos(q),140+(60+h)*Math.sin(q));
   }
   g.closePath();g.stroke();
+  g.arc(140,140,60,0,Math.PI*2,true);g.globalAlpha*=.35;g.fill('evenodd');
   g.save();g.shadowColor='#00d5ff';g.shadowBlur=10*dpr;g.fillStyle='#e6fbff';
   for(const p of dust){
     if(!calm){
@@ -169,7 +180,7 @@ function draw(now){
     g.globalAlpha=(mode==='off'?.45:1)-k*.15;g.lineWidth=3-k*.6;
     g.beginPath();
     for(let j=0;j<120;j++){
-      const q=turn+j*Math.PI/60,w=R+(2+level*5)*Math.sin(j*Math.PI/60*(3+k*2)+phase*(k%2?-1:1));
+      const q=turn+j*Math.PI/60,w=R;
       g[j?'lineTo':'moveTo'](140+w*Math.cos(q),140+w*Math.sin(q));
     }
     g.closePath();g.stroke();
@@ -193,7 +204,7 @@ async function detect(){
   if(!cam){looping=false;seen=[];$('seen').textContent='';$('boxes').width=0;return}
   const v=$('video'),c=$('boxes'),x=c.getContext('2d');
   if(v.videoWidth){
-    const found=await model.detect(v,10,.5);
+    const found=await model.detect(v,20,.5);
     if(cam){
       c.width=v.videoWidth;c.height=v.videoHeight;x.strokeStyle=x.fillStyle='#7fdcff';x.lineWidth=3;x.font='bold '+Math.round(c.width/22)+'px sans-serif';
       seen=found.map(f=>JA[f.class]||f.class);
@@ -207,7 +218,7 @@ async function detect(){
 }
 async function startDetect(){
   if(looping)return;looping=true;$('seen').textContent='認識の準備中';
-  try{model=model||await cocoSsd.load();detect()}
+  try{model=model||await cocoSsd.load({base:'mobilenet_v2'});detect()}
   catch(e){looping=false;$('seen').textContent='認識を始められません。通信を確認して、カメラを入れ直してください。'}
 }
 let lining=false;
@@ -328,6 +339,19 @@ for(const id of ['chara','extra']){
   try{const v=localStorage.getItem(id);if(v!==null)$(id).value=v}catch(e){}
   $(id).onchange=()=>{try{localStorage.setItem(id,$(id).value)}catch(e){}history.length=0};
 }
+setInterval(()=>{
+  if(!on||document.hidden)return;
+  const now=Date.now();
+  if(busy){
+    const waited=now-stateAt;
+    if(waited>90000||(waited>35000&&!speechSynthesis.speaking)){speechSynthesis.cancel();humOff();busy=false;listen()}
+  }else if(now-beat>15000)listen();
+},3000);
+document.addEventListener('visibilitychange',async()=>{
+  if(document.hidden||!on)return;
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+  if(!busy)listen();
+});
 function snap(){
   const v=$('video'),c=document.createElement('canvas'),k=Math.min(1,1280/Math.max(v.videoWidth,v.videoHeight));
   c.width=v.videoWidth*k;c.height=v.videoHeight*k;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
